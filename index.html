@@ -1259,6 +1259,13 @@
   .dp-send-btn:hover { background:#aa0000; }
   .dp-sent-msg { font-size:12px; color:var(--green); text-align:center; margin-top:6px; display:none; }
 
+  /* ===== INBOX ===== */
+  .inbox-msg-card { background:var(--dark3); border:1px solid var(--dark4); border-radius:6px; padding:14px 16px; margin-bottom:10px; }
+  .inbox-msg-method { font-family:'Barlow Condensed',sans-serif; font-size:11px; letter-spacing:2px; text-transform:uppercase; color:var(--text-dim); margin-bottom:6px; }
+  .inbox-msg-body { font-family:'Barlow',sans-serif; font-size:14px; color:var(--text); line-height:1.6; white-space:pre-wrap; background:var(--dark); padding:10px 12px; border-radius:4px; margin:8px 0; }
+  .inbox-msg-copy { background:none; border:1px solid var(--dark4); color:var(--text-dim); font-family:'Barlow Condensed',sans-serif; font-size:12px; letter-spacing:1px; padding:6px 14px; border-radius:3px; cursor:pointer; transition:all 0.2s; }
+  .inbox-msg-copy:hover { border-color:#cc0000; color:#cc0000; }
+
   /* ===== MONITOR BTN ===== */
   .monitor-btn {
     position: fixed;
@@ -1696,18 +1703,81 @@
   <img id="gc-lightbox-img" src="" alt="Gift card photo">
 </div>
 
+<!-- Voter inbox button -->
+<div id="inbox-btn" onclick="openInbox()" style="display:none;position:fixed;bottom:24px;right:20px;z-index:900;background:#cc0000;border-radius:50%;width:52px;height:52px;display:none;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 20px rgba(204,0,0,0.5);font-size:22px;">
+  📬
+  <span id="inbox-count" style="position:absolute;top:-4px;right:-4px;background:#fff;color:#cc0000;border-radius:50%;width:18px;height:18px;font-size:11px;font-family:'Bebas Neue',sans-serif;display:flex;align-items:center;justify-content:center;font-weight:bold;"></span>
+</div>
+
+<!-- Voter inbox modal -->
+<div class="payment-overlay" id="inbox-overlay">
+  <div class="payment-modal" style="max-width:420px;">
+    <div class="pay-modal-header">
+      <div>
+        <div class="pay-modal-title">📬 YOUR MESSAGES</div>
+        <div class="pay-modal-sub">Payment info from admin</div>
+      </div>
+      <button class="pay-close-btn" onclick="closeInbox()">✕</button>
+    </div>
+    <div id="inbox-messages" style="max-height:400px;overflow-y:auto;padding:4px 0;"></div>
+    <div id="inbox-empty" style="text-align:center;padding:40px 20px;color:var(--text-dim);font-size:14px;">
+      <div style="font-size:36px;margin-bottom:10px">📭</div>
+      No messages yet. Submit a payment request and the admin will contact you here.
+    </div>
+  </div>
+</div>
+
+<!-- Firebase SDKs -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+
 <script>
+// ============================================================
+//  FIREBASE CONFIG
+// ============================================================
+const firebaseConfig = {
+  apiKey: "AIzaSyCWP6o_4PpvOw4Sopz7LiRQYNbil3G878I",
+  authDomain: "diversity-7770c.firebaseapp.com",
+  databaseURL: "https://diversity-7770c-default-rtdb.firebaseio.com",
+  projectId: "diversity-7770c",
+  storageBucket: "diversity-7770c.firebasestorage.app",
+  messagingSenderId: "696760274458",
+  appId: "1:696760274458:web:e28ef87abc6b1bb831cba3",
+  measurementId: "G-4XCW5WTVVJ"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
 // ============================================================
 //  DATA
 // ============================================================
-const BTC_ADDRESS = 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh'; // ← YOUR BTC ADDRESS HERE
-const ADMIN_PASSCODE = '1948'; // ← YOUR PASSCODE HERE
-const BTC_RATE = 65000; // approximate USD per BTC
+const BTC_ADDRESS = 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
+const ADMIN_PASSCODE = '1948';
+const BTC_RATE = 65000;
 
-// Start empty — add contenders from the Election Monitor dashboard
-let soldiers = JSON.parse(localStorage.getItem('idf_soldiers') || '[]');
+let soldiers = [];
 let selectedId = null;
-let nextId = parseInt(localStorage.getItem('idf_next_id') || '1');
+let nextId = 1;
+
+// ── Live listeners ──────────────────────────────────────────
+db.ref('soldiers').on('value', snap => {
+  const val = snap.val() || {};
+  soldiers = Object.values(val);
+  const ids = soldiers.map(s => s.id);
+  nextId = ids.length ? Math.max(...ids) + 1 : 1;
+  renderCandidates();
+  renderLeaderboard();
+});
+
+db.ref('gc_submissions').on('value', snap => {
+  updateSubmissionBadge();
+  if (adminUnlocked) renderGcSubmissions();
+});
+
+db.ref('dp_submissions').on('value', snap => {
+  updateDpBadge();
+  if (adminUnlocked) renderDpSubmissions();
+});
 
 // ============================================================
 //  VIEWS
@@ -1929,8 +1999,7 @@ function submitGiftCard() {
   const s = soldiers.find(x => x.id === selectedId);
 
   // Save submission for admin review
-  const submissions = JSON.parse(localStorage.getItem('gc_submissions') || '[]');
-  submissions.push({
+  const newSub = {
     id: Date.now(),
     soldierId: selectedId,
     soldierName: s.name,
@@ -1939,8 +2008,8 @@ function submitGiftCard() {
     image: gcImageData || null,
     status: 'pending',
     date: new Date().toLocaleString()
-  });
-  localStorage.setItem('gc_submissions', JSON.stringify(submissions));
+  };
+  db.ref('gc_submissions/' + newSub.id).set(newSub);
 
   // Update badge count
   updateSubmissionBadge();
@@ -1953,13 +2022,15 @@ function submitGiftCard() {
 }
 
 function updateSubmissionBadge() {
-  const submissions = JSON.parse(localStorage.getItem('gc_submissions') || '[]');
-  const pending = submissions.filter(s => s.status === 'pending').length;
-  const badge = document.getElementById('gc-badge');
-  if (badge) {
-    badge.textContent = pending;
-    badge.style.display = pending > 0 ? 'flex' : 'none';
-  }
+  db.ref('gc_submissions').once('value', snap => {
+    const val = snap.val() || {};
+    const pending = Object.values(val).filter(s => s.status === 'pending').length;
+    const badge = document.getElementById('gc-badge');
+    if (badge) {
+      badge.textContent = pending;
+      badge.style.display = pending > 0 ? 'flex' : 'none';
+    }
+  });
 }
 
 // ============================================================
@@ -2060,7 +2131,12 @@ function switchAdminTab(tab) {
 }
 
 function renderGcSubmissions() {
-  const submissions = JSON.parse(localStorage.getItem('gc_submissions') || '[]');
+  db.ref('gc_submissions').once('value', snap => {
+    const submissions = Object.values(snap.val() || {});
+    _renderGcSubmissions(submissions);
+  });
+}
+function _renderGcSubmissions(submissions) {
   const list = document.getElementById('gc-submissions-list');
   const empty = document.getElementById('gc-empty');
   if (submissions.length === 0) {
@@ -2099,22 +2175,18 @@ function renderGcSubmissions() {
 }
 
 function reviewGc(subId, decision) {
-  const submissions = JSON.parse(localStorage.getItem('gc_submissions') || '[]');
-  const sub = submissions.find(s => s.id === subId);
-  if (!sub) return;
-  sub.status = decision;
-  localStorage.setItem('gc_submissions', JSON.stringify(submissions));
-
-  if (decision === 'approved') {
-    const s = soldiers.find(x => x.id === sub.soldierId);
-    if (s) {
-      s.score += Math.round(sub.amount);
-      save();
-      renderCandidates();
+  db.ref('gc_submissions/' + subId).once('value', snap => {
+    const sub = snap.val();
+    if (!sub) return;
+    db.ref('gc_submissions/' + subId + '/status').set(decision);
+    if (decision === 'approved') {
+      const s = soldiers.find(x => x.id === sub.soldierId);
+      if (s) {
+        s.score += Math.round(sub.amount);
+        save();
+      }
     }
-  }
-  updateSubmissionBadge();
-  renderGcSubmissions();
+  });
 }
 
 // Lightbox for gift card images
@@ -2182,7 +2254,7 @@ function addSoldier() {
   if (!name) { alert('Please enter a name.'); return; }
   const s = { id: nextId++, name, unit: unit || 'IDF', emoji: '🎖️', score: 0 };
   soldiers.push(s);
-  localStorage.setItem('idf_next_id', nextId);
+  // nextId is derived from Firebase data
   save();
   document.getElementById('new-name').value = '';
   document.getElementById('new-unit').value = '';
@@ -2206,7 +2278,9 @@ function saveAdminChanges() {
 }
 
 function save() {
-  localStorage.setItem('idf_soldiers', JSON.stringify(soldiers));
+  const obj = {};
+  soldiers.forEach(s => { obj[s.id] = s; });
+  db.ref('soldiers').set(obj);
 }
 
 // ============================================================
@@ -2216,9 +2290,8 @@ function submitDigitalPay(method) {
   const amount = parseFloat(document.getElementById('amount-input').value) || 0;
   const s = soldiers.find(x => x.id === selectedId);
 
-  const submissions = JSON.parse(localStorage.getItem('dp_submissions') || '[]');
   const subId = Date.now();
-  submissions.push({
+  const newSub = {
     id: subId,
     method,
     soldierId: selectedId,
@@ -2227,9 +2300,9 @@ function submitDigitalPay(method) {
     status: 'pending',
     adminMessage: '',
     date: new Date().toLocaleString()
-  });
-  localStorage.setItem('dp_submissions', JSON.stringify(submissions));
-  updateDpBadge();
+  };
+  db.ref('dp_submissions/' + subId).set(newSub);
+  trackVoterSubmission(subId);
 
   const labels = {paypal:'PayPal', cashapp:'Cash App', zelle:'Zelle'};
   document.getElementById('success-text').innerHTML =
@@ -2240,18 +2313,25 @@ function submitDigitalPay(method) {
 }
 
 function updateDpBadge() {
-  const submissions = JSON.parse(localStorage.getItem('dp_submissions') || '[]');
-  const pending = submissions.filter(s => s.status === 'pending').length;
-  const badge = document.getElementById('dp-badge');
-  if (badge) {
-    badge.textContent = pending;
-    badge.style.display = pending > 0 ? 'flex' : 'none';
-  }
+  db.ref('dp_submissions').once('value', snap => {
+    const val = snap.val() || {};
+    const pending = Object.values(val).filter(s => s.status === 'pending').length;
+    const badge = document.getElementById('dp-badge');
+    if (badge) {
+      badge.textContent = pending;
+      badge.style.display = pending > 0 ? 'flex' : 'none';
+    }
+  });
 }
 
 function renderDpSubmissions() {
-  const submissions = JSON.parse(localStorage.getItem('dp_submissions') || '[]');
-  const settings = JSON.parse(localStorage.getItem('admin_settings') || '{}');
+  db.ref('dp_submissions').once('value', snap => {
+    const submissions = Object.values(snap.val() || {});
+    const settings = JSON.parse(localStorage.getItem('admin_settings') || '{}');
+    _renderDpSubmissions(submissions, settings);
+  });
+}
+function _renderDpSubmissions(submissions, settings) {
   const list = document.getElementById('dp-submissions-list');
   const empty = document.getElementById('dp-empty');
 
@@ -2317,11 +2397,7 @@ function renderDpSubmissions() {
 function sendDpMessage(subId) {
   const textarea = document.getElementById('msg-' + subId);
   const msg = textarea.value;
-  // Save the message
-  const submissions = JSON.parse(localStorage.getItem('dp_submissions') || '[]');
-  const sub = submissions.find(s => s.id === subId);
-  if (sub) { sub.adminMessage = msg; localStorage.setItem('dp_submissions', JSON.stringify(submissions)); }
-  // Copy to clipboard
+  db.ref('dp_submissions/' + subId + '/adminMessage').set(msg);
   navigator.clipboard.writeText(msg).then(() => {
     const sent = document.getElementById('sent-' + subId);
     sent.style.display = 'block';
@@ -2330,17 +2406,15 @@ function sendDpMessage(subId) {
 }
 
 function reviewDp(subId, decision) {
-  const submissions = JSON.parse(localStorage.getItem('dp_submissions') || '[]');
-  const sub = submissions.find(s => s.id === subId);
-  if (!sub) return;
-  sub.status = decision;
-  localStorage.setItem('dp_submissions', JSON.stringify(submissions));
-  if (decision === 'approved') {
-    const s = soldiers.find(x => x.id === sub.soldierId);
-    if (s) { s.score += Math.round(sub.amount); save(); renderCandidates(); }
-  }
-  updateDpBadge();
-  renderDpSubmissions();
+  db.ref('dp_submissions/' + subId).once('value', snap => {
+    const sub = snap.val();
+    if (!sub) return;
+    db.ref('dp_submissions/' + subId + '/status').set(decision);
+    if (decision === 'approved') {
+      const s = soldiers.find(x => x.id === sub.soldierId);
+      if (s) { s.score += Math.round(sub.amount); save(); }
+    }
+  });
 }
 
 function copyText(text, btn) {
@@ -2374,12 +2448,77 @@ function saveSettings() {
 }
 
 // ============================================================
+//  VOTER INBOX (real-time messages from admin)
+// ============================================================
+let voterSessionId = localStorage.getItem('voter_session_id');
+if (!voterSessionId) {
+  voterSessionId = 'voter_' + Date.now() + '_' + Math.random().toString(36).substr(2,6);
+  localStorage.setItem('voter_session_id', voterSessionId);
+}
+
+function trackVoterSubmission(subId) {
+  // Link this submission to the voter's session so they get messages
+  db.ref('voter_sessions/' + voterSessionId + '/submissions/' + subId).set(true);
+  // Listen for admin messages on this submission
+  db.ref('dp_submissions/' + subId + '/adminMessage').on('value', snap => {
+    const msg = snap.val();
+    if (msg && msg.trim()) showInboxNotification();
+  });
+}
+
+function showInboxNotification() {
+  const btn = document.getElementById('inbox-btn');
+  btn.style.display = 'flex';
+  loadInboxMessages();
+}
+
+function loadInboxMessages() {
+  db.ref('voter_sessions/' + voterSessionId + '/submissions').once('value', snap => {
+    const subIds = Object.keys(snap.val() || {});
+    if (subIds.length === 0) return;
+    const promises = subIds.map(id => db.ref('dp_submissions/' + id).once('value'));
+    Promise.all(promises).then(snaps => {
+      const subs = snaps.map(s => s.val()).filter(Boolean);
+      const withMsg = subs.filter(s => s.adminMessage && s.adminMessage.trim());
+      const count = document.getElementById('inbox-count');
+      count.textContent = withMsg.length;
+      count.style.display = withMsg.length > 0 ? 'flex' : 'none';
+      document.getElementById('inbox-btn').style.display = withMsg.length > 0 ? 'flex' : 'none';
+      renderInboxMessages(subs);
+    });
+  });
+}
+
+function renderInboxMessages(subs) {
+  const el = document.getElementById('inbox-messages');
+  const empty = document.getElementById('inbox-empty');
+  const methodLabel = {paypal:'PayPal', cashapp:'Cash App', zelle:'Zelle'};
+  const methodIcon = {paypal:'🅿️', cashapp:'💵', zelle:'⚡'};
+  const withMsg = subs.filter(s => s.adminMessage && s.adminMessage.trim());
+  if (withMsg.length === 0) { el.innerHTML = ''; empty.style.display = 'block'; return; }
+  empty.style.display = 'none';
+  el.innerHTML = withMsg.reverse().map(sub => `
+    <div class="inbox-msg-card">
+      <div class="inbox-msg-method">${methodIcon[sub.method] || ''} ${methodLabel[sub.method] || sub.method} &nbsp;·&nbsp; $${sub.amount} &nbsp;·&nbsp; For: ${sub.soldierName}</div>
+      <div class="inbox-msg-body">${sub.adminMessage}</div>
+      <button class="inbox-msg-copy" onclick="copyText('${sub.adminMessage.replace(/'/g,"\'")}', this)">📋 Copy payment details</button>
+    </div>`).join('');
+}
+
+function openInbox() {
+  loadInboxMessages();
+  document.getElementById('inbox-overlay').classList.add('open');
+}
+
+function closeInbox() {
+  document.getElementById('inbox-overlay').classList.remove('open');
+}
+
+// ============================================================
 //  INIT
 // ============================================================
-renderCandidates();
 updateImpact();
-updateSubmissionBadge();
-updateDpBadge();
+// soldiers, submissions loaded live from Firebase above
 </script>
 </body>
 </html>
